@@ -49,7 +49,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ### Added
 
-- **Multi-module test project**: `java-project/multi-module-test/` with `order-module` and `payment-module` sharing identical `CommonMapper` namespace for manual verification
+- **Multi-module test project**: `src/test/fixtures/java-project/multi-module-test/` with `order-module` and `payment-module` sharing identical `CommonMapper` namespace for manual verification
 
 ## [0.3.16] - 2026-03-21
 

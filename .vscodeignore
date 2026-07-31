@@ -4,7 +4,6 @@
 out/**
 node_modules/**
 src/**
-java-project/**
 docs/**
 
 # Git and version control

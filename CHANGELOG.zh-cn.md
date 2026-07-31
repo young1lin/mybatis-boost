@@ -49,7 +49,7 @@
 
 ### 新增
 
-- **多模块手动测试项目**：`java-project/multi-module-test/`，含 `order-module` 和 `payment-module` 共享相同 `CommonMapper` namespace，用于手动验证导航
+- **多模块手动测试项目**：`src/test/fixtures/java-project/multi-module-test/`，含 `order-module` 和 `payment-module` 共享相同 `CommonMapper` namespace，用于手动验证导航
 
 ## [0.3.16] - 2026-03-21
 

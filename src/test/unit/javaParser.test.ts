@@ -616,7 +616,7 @@ public interface UserMapper {
         });
 
         it('should handle integration test UserMapper pattern', async () => {
-            // This mirrors the real java-project/integration-test UserMapper.java
+            // This mirrors the real src/test/fixtures/java-project/integration-test UserMapper.java
             const mockContent = `
 package com.young1lin.mybatis.boost.integration.test.mapper;
 

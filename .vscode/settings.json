@@ -12,7 +12,7 @@
     "typescript.tsc.autoDetect": "off",
     // Java configuration
     "java.project.sourcePaths": [
-        "java-project/integration-test/src/main/java"
+        "src/test/fixtures/java-project/integration-test/src/main/java"
     ],
     "java.configuration.updateBuildConfiguration": "automatic",
     "java.compile.nullAnalysis.mode": "automatic",

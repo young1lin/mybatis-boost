@@ -11,3 +11,6 @@ src/test/unit/generator/generated-samples/
 src/output/
 
 TODO.md
+
+# Integration test temp dirs (preciseNavigation.test.ts creates these in the workspace root)
+.mybatis-boost-test-*

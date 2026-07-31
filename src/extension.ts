@@ -278,7 +278,7 @@ export async function activate(context: vscode.ExtensionContext) {
  * 2. Fall back to checking for .java files if no project files found
  *
  * This approach is similar to Red Hat JLS and supports multi-module Maven/Gradle projects
- * where the workspace folder might be opened at a nested path (e.g., ./java-project/integration-test/src/main)
+ * where the workspace folder might be opened at a nested path (e.g., ./src/test/fixtures/java-project/integration-test/src/main)
  */
 async function isJavaProject(): Promise<boolean> {
     const workspaceFolders = vscode.workspace.workspaceFolders;

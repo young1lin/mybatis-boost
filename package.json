@@ -344,9 +344,10 @@
     "pretest": "pnpm run compile-tests && pnpm run compile && pnpm run lint",
     "check-types": "tsc --noEmit",
     "lint": "eslint src",
-    "test": "pnpm run test:unit && pnpm run test:integration",
+    "test": "pnpm run test:unit && pnpm run test:integration && pnpm run test:java-fixture",
     "test:unit": "pnpm exec mocha 'src/test/unit/**/*.test.ts'",
     "test:integration": "vscode-test",
+    "test:java-fixture": "node scripts/run-java-fixture-tests.js",
     "release": "node -e \"const v = require('./package.json').version; require('child_process').execSync(`git tag -a v${v} -m \\\"Release ${v}\\\" && git push && git push --tags`, {stdio: 'inherit'})\""
   },
   "devDependencies": {
