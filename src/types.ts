@@ -35,6 +35,27 @@ export interface JavaMethod {
 }
 
 /**
+ * An interface named in a Java `extends` clause.
+ */
+export interface JavaInterfaceParent {
+    /** Type name as written in source, without generic arguments */
+    name: string;
+    /** Source range of the parent type name */
+    line: number;
+    startColumn: number;
+    endColumn: number;
+}
+
+/**
+ * Direct declarations belonging to one top-level Java interface.
+ */
+export interface JavaInterfaceDescription {
+    name: string;
+    methods: JavaMethod[];
+    parents: JavaInterfaceParent[];
+}
+
+/**
  * Represents an XML SQL statement
  */
 export interface XmlStatement {

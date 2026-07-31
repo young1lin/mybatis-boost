@@ -5,7 +5,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { Parser, Language, Node as TSNode } from 'web-tree-sitter';
-import { JavaMethod, MethodParameter, JavaField } from '../../types';
+import {
+    JavaMethod,
+    MethodParameter,
+    JavaField,
+    JavaInterfaceDescription,
+    JavaInterfaceParent
+} from '../../types';
 
 let parser: Parser | null = null;
 let javaLanguage: Language | null = null;
@@ -169,6 +175,80 @@ export async function extractMethodsFromAST(content: string): Promise<JavaMethod
     }
 
     return methods;
+}
+
+/**
+ * Describe the methods and ordered parent interfaces declared directly on one
+ * top-level interface. Nested interfaces are deliberately excluded.
+ */
+export async function extractInterfaceDescriptionFromAST(
+    content: string,
+    interfaceName?: string
+): Promise<JavaInterfaceDescription | null> {
+    if (!await initTreeSitter()) {
+        throw new Error('Tree-sitter not available');
+    }
+
+    const root = parseContent(content);
+    const interfaces = root.descendantsOfType('interface_declaration');
+    const target = interfaces.find(iface => {
+        const nameNode = iface.childForFieldName('name');
+        if (!nameNode || (interfaceName && nameNode.text !== interfaceName)) {
+            return false;
+        }
+        return isRequestedTopLevelType(iface, nameNode.text);
+    });
+
+    if (!target) {
+        return null;
+    }
+
+    const nameNode = target.childForFieldName('name');
+    if (!nameNode) {
+        return null;
+    }
+
+    const methods: JavaMethod[] = [];
+    const body = target.childForFieldName('body');
+    if (body) {
+        for (const method of body.namedChildren.filter(child => child.type === 'method_declaration')) {
+            const methodName = method.childForFieldName('name');
+            if (!methodName) {
+                continue;
+            }
+            methods.push({
+                name: methodName.text,
+                line: methodName.startPosition.row,
+                startColumn: methodName.startPosition.column,
+                endColumn: methodName.endPosition.column,
+                signature: method.text.replace(/\n/g, ' ').trim()
+            });
+        }
+    }
+
+    const parents: JavaInterfaceParent[] = [];
+    const extendsNode = target.namedChildren.find(child => child.type === 'extends_interfaces');
+    const typeList = extendsNode?.namedChildren.find(child => child.type === 'type_list');
+    for (const parent of typeList?.namedChildren || []) {
+        const parentNameNode = parent.type === 'generic_type'
+            ? parent.namedChildren[0]
+            : parent;
+        if (!parentNameNode) {
+            continue;
+        }
+        parents.push({
+            name: parentNameNode.text,
+            line: parentNameNode.startPosition.row,
+            startColumn: parentNameNode.startPosition.column,
+            endColumn: parentNameNode.endPosition.column
+        });
+    }
+
+    return {
+        name: nameNode.text,
+        methods,
+        parents
+    };
 }
 
 /**

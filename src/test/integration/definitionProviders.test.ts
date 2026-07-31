@@ -84,8 +84,10 @@ suite('Definition Providers Integration Tests', () => {
             );
 
             assert.ok(definitions && definitions.length > 0, 'No definitions found');
-            const definition = definitions[0];
-            assert.ok(definition.uri.fsPath.endsWith('UserMapper.xml'), 'Definition should point to XML file');
+            assert.ok(
+                definitions.some(definition => definition.uri.fsPath.endsWith('UserMapper.xml')),
+                'Definitions should include the XML statement'
+            );
         });
 
         test('should navigate from Java interface name to XML mapper tag', async function() {
@@ -110,8 +112,10 @@ suite('Definition Providers Integration Tests', () => {
             );
 
             assert.ok(definitions && definitions.length > 0, 'No definitions found');
-            const definition = definitions[0];
-            assert.ok(definition.uri.fsPath.endsWith('UserMapper.xml'), 'Definition should point to XML file');
+            assert.ok(
+                definitions.some(definition => definition.uri.fsPath.endsWith('UserMapper.xml')),
+                'Definitions should include the XML mapper tag'
+            );
         });
     });
 

@@ -4,7 +4,7 @@
 
 import * as vscode from 'vscode';
 import { FileMapper } from '../core/FileMapper';
-import { findJavaMethodPosition } from '../parsers/javaParser';
+import { findJavaMethodDefinition } from '../../utils/javaMethodHierarchy';
 import { mapCursorProportionally } from '../../utils/navigationUtils';
 
 /**
@@ -53,7 +53,13 @@ export class XmlToJavaDefinitionProvider implements vscode.DefinitionProvider {
             // Check if cursor is within the id value
             if (position.character >= idValueStart && position.character <= idValueEnd) {
                 console.log(`[XmlToJavaDefinitionProvider] Found statement ID: ${statementId} at position ${position.character}`);
-                return this.navigateToJavaMethod(document.uri.fsPath, statementId, document, position);
+                return this.navigateToJavaMethod(
+                    document.uri.fsPath,
+                    statementId,
+                    document,
+                    position,
+                    token
+                );
             }
         }
 
@@ -121,7 +127,8 @@ export class XmlToJavaDefinitionProvider implements vscode.DefinitionProvider {
         xmlPath: string,
         methodName: string,
         document: vscode.TextDocument,
-        position: vscode.Position
+        position: vscode.Position,
+        token: vscode.CancellationToken
     ): Promise<vscode.Definition | null> {
         console.log(`[XmlToJavaDefinitionProvider] Navigating to Java method: ${methodName}`);
         console.log(`[XmlToJavaDefinitionProvider] XML path: ${xmlPath}`);
@@ -136,12 +143,13 @@ export class XmlToJavaDefinitionProvider implements vscode.DefinitionProvider {
             return null;
         }
 
-        // Find method position in Java file
-        const methodPosition = await findJavaMethodPosition(javaPath, methodName);
-        console.log(`[XmlToJavaDefinitionProvider] Java method position:`, methodPosition);
+        // Find the method on the mapper itself or its nearest parent interface.
+        // Dependency parents can resolve to virtual jdt:// documents through Java LS.
+        const methodLocation = await findJavaMethodDefinition(javaPath, methodName, token);
+        console.log(`[XmlToJavaDefinitionProvider] Java method location:`, methodLocation);
 
-        if (!methodPosition) {
-            console.log(`[XmlToJavaDefinitionProvider] Method ${methodName} not found in Java file`);
+        if (!methodLocation) {
+            console.log(`[XmlToJavaDefinitionProvider] Method ${methodName} not found in Java hierarchy`);
             return null;
         }
 
@@ -149,7 +157,9 @@ export class XmlToJavaDefinitionProvider implements vscode.DefinitionProvider {
         const { findXmlStatementPosition } = await import('../parsers/xmlParser.js');
         const xmlStatementPosition = await findXmlStatementPosition(xmlPath, methodName);
 
-        let targetColumn = methodPosition.startColumn;
+        const methodStart = methodLocation.range.start;
+        const methodEnd = methodLocation.range.end;
+        let targetColumn = methodStart.character;
 
         if (xmlStatementPosition) {
             // Calculate cursor offset within the id attribute value in XML
@@ -160,18 +170,24 @@ export class XmlToJavaDefinitionProvider implements vscode.DefinitionProvider {
             if (cursorColumn >= xmlStatementPosition.startColumn && cursorColumn <= xmlStatementPosition.endColumn) {
                 const offsetInXml = cursorColumn - xmlStatementPosition.startColumn;
                 const xmlNameLength = xmlStatementPosition.endColumn - xmlStatementPosition.startColumn;
-                const javaNameLength = methodPosition.endColumn - methodPosition.startColumn;
+                const javaNameLength = methodEnd.line === methodStart.line
+                    ? methodEnd.character - methodStart.character
+                    : methodName.length;
 
                 if (xmlNameLength > 0) {
-                    targetColumn = mapCursorProportionally(offsetInXml, xmlNameLength, methodPosition.startColumn, javaNameLength);
+                    targetColumn = mapCursorProportionally(
+                        offsetInXml,
+                        xmlNameLength,
+                        methodStart.character,
+                        javaNameLength
+                    );
                 }
             }
         }
 
         // Return location with mapped cursor position
-        const javaUri = vscode.Uri.file(javaPath);
-        const javaPosition = new vscode.Position(methodPosition.line, targetColumn);
-        console.log(`[XmlToJavaDefinitionProvider] Returning location: ${javaUri.fsPath}:${methodPosition.line}:${targetColumn}`);
-        return new vscode.Location(javaUri, javaPosition);
+        const javaPosition = new vscode.Position(methodStart.line, targetColumn);
+        console.log(`[XmlToJavaDefinitionProvider] Returning location: ${methodLocation.uri.toString()}:${methodStart.line}:${targetColumn}`);
+        return new vscode.Location(methodLocation.uri, javaPosition);
     }
 }

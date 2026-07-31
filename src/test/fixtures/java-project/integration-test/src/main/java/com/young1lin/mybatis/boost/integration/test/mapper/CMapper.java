@@ -5,4 +5,7 @@ import org.apache.ibatis.annotations.Mapper;
 
 @Mapper
 public interface CMapper extends AMapper<MpUser> {
+
+    @Override
+    MpUser selectByPK(Long id);
 }

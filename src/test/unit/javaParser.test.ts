@@ -5,7 +5,7 @@
 
 import * as assert from 'assert';
 import * as sinon from 'sinon';
-import { extractJavaNamespace, isMyBatisMapper, extractJavaMethods, extractJavaMethodsFromContent, findJavaMethodLine, findJavaMethodPosition } from '../../navigator/parsers/javaParser';
+import { extractJavaNamespace, isMyBatisMapper, extractJavaMethods, extractJavaMethodsFromContent, extractJavaInterfaceDescriptionFromContent, findJavaMethodLine, findJavaMethodPosition } from '../../navigator/parsers/javaParser';
 import * as fileUtils from '../../utils/fileUtils';
 import * as javaTreeSitterParser from '../../navigator/parsers/javaTreeSitterParser';
 
@@ -822,6 +822,55 @@ public interface UserMapper {
             const result = await extractJavaMethods('/fake/path/UserMapper.java');
             assert.strictEqual(result.length, 1);
             assert.strictEqual(result[0].name, 'selectCount');
+        });
+    });
+
+    describe('extractJavaInterfaceDescription regex fallback', () => {
+        beforeEach(() => {
+            sinon.stub(javaTreeSitterParser, 'extractInterfaceDescriptionFromAST')
+                .rejects(new Error('WASM not available'));
+        });
+
+        it('extracts multiline generic parents in source order', async () => {
+            const content = `
+package com.example.mapper;
+
+public interface ChildMapper<T>
+        extends FirstMapper<T>,
+                com.example.SecondMapper<Map<String, T>> {
+    T ownMethod(Long id);
+}
+`;
+
+            const result = await extractJavaInterfaceDescriptionFromContent(content, 'ChildMapper');
+
+            assert.ok(result);
+            assert.deepStrictEqual(result.parents.map(parent => parent.name), [
+                'FirstMapper',
+                'com.example.SecondMapper'
+            ]);
+            assert.deepStrictEqual(result.methods.map(method => method.name), ['ownMethod']);
+        });
+
+        it('ignores commented and nested interfaces with the requested name', async () => {
+            const content = `
+// interface TargetMapper extends CommentParent {}
+class Holder {
+    interface TargetMapper extends WrongParent {
+        void wrong();
+    }
+}
+
+public interface TargetMapper extends CorrectParent {
+    void correct();
+}
+`;
+
+            const result = await extractJavaInterfaceDescriptionFromContent(content, 'TargetMapper');
+
+            assert.ok(result);
+            assert.deepStrictEqual(result.parents.map(parent => parent.name), ['CorrectParent']);
+            assert.deepStrictEqual(result.methods.map(method => method.name), ['correct']);
         });
     });
 });

@@ -12,6 +12,7 @@ import {
     extractFieldsFromAST,
     extractNamespaceFromAST,
     extractSuperclassNameFromAST,
+    extractInterfaceDescriptionFromAST,
     isMyBatisMapperFromAST,
 } from '../../navigator/parsers/javaTreeSitterParser';
 
@@ -59,6 +60,73 @@ public interface UserMapper {
 }
 `;
             const result = await extractNamespaceFromAST(content);
+            assert.strictEqual(result, null);
+        });
+    });
+
+    describe('extractInterfaceDescriptionFromAST', () => {
+        it('extracts only direct methods and ordered generic parent interfaces', async () => {
+            const content = `
+package com.example.mapper;
+
+interface Unrelated {
+    void ignored();
+}
+
+public interface ChildMapper<T>
+        extends FirstMapper<T>, com.example.SecondMapper<java.util.List<T>> {
+    T ownMethod(Long id);
+
+    interface Nested {
+        void nestedMethod();
+    }
+}
+`;
+
+            const result = await extractInterfaceDescriptionFromAST(content, 'ChildMapper');
+
+            assert.ok(result);
+            assert.strictEqual(result.name, 'ChildMapper');
+            assert.deepStrictEqual(result.methods.map(method => method.name), ['ownMethod']);
+            assert.deepStrictEqual(result.parents.map(parent => parent.name), [
+                'FirstMapper',
+                'com.example.SecondMapper'
+            ]);
+            for (const parent of result.parents) {
+                const line = content.split('\n')[parent.line];
+                assert.strictEqual(
+                    line.substring(parent.startColumn, parent.endColumn),
+                    parent.name
+                );
+            }
+        });
+
+        it('ignores a nested interface with the requested name', async () => {
+            const content = `
+class Holder {
+    interface TargetMapper extends WrongParent {
+        void wrong();
+    }
+}
+
+public interface TargetMapper extends CorrectParent {
+    void correct();
+}
+`;
+
+            const result = await extractInterfaceDescriptionFromAST(content, 'TargetMapper');
+
+            assert.ok(result);
+            assert.deepStrictEqual(result.methods.map(method => method.name), ['correct']);
+            assert.deepStrictEqual(result.parents.map(parent => parent.name), ['CorrectParent']);
+        });
+
+        it('returns null when the requested top-level interface is absent', async () => {
+            const result = await extractInterfaceDescriptionFromAST(
+                'public interface Present {}',
+                'Missing'
+            );
+
             assert.strictEqual(result, null);
         });
     });

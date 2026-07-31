@@ -3,11 +3,12 @@
  *
  * Uses tree-sitter AST parsing when available, with regex fallback.
  */
-import { JavaMethod, MethodParameter } from '../../types';
+import { JavaInterfaceDescription, JavaInterfaceParent, JavaMethod, MethodParameter } from '../../types';
 import { readFirstLines, readFile } from '../../utils/fileUtils';
 import { escapeRegex } from '../../utils/stringUtils';
 import {
     extractMethodsFromAST,
+    extractInterfaceDescriptionFromAST,
     extractParametersFromAST,
     extractNamespaceFromAST,
     isMyBatisMapperFromAST,
@@ -57,6 +58,29 @@ export async function extractJavaMethodsFromContent(content: string): Promise<Ja
         return await extractMethodsFromAST(content);
     } catch {
         return extractJavaMethodsRegex(content);
+    }
+}
+
+/**
+ * Extract direct methods and ordered parent references for one top-level
+ * interface. Used by inherited mapper-method navigation.
+ */
+export async function extractJavaInterfaceDescription(
+    filePath: string,
+    interfaceName?: string
+): Promise<JavaInterfaceDescription | null> {
+    const content = await readFile(filePath);
+    return extractJavaInterfaceDescriptionFromContent(content, interfaceName);
+}
+
+export async function extractJavaInterfaceDescriptionFromContent(
+    content: string,
+    interfaceName?: string
+): Promise<JavaInterfaceDescription | null> {
+    try {
+        return await extractInterfaceDescriptionFromAST(content, interfaceName);
+    } catch {
+        return extractJavaInterfaceDescriptionRegex(content, interfaceName);
     }
 }
 
@@ -145,6 +169,7 @@ function extractJavaMethodsRegex(content: string): JavaMethod[] {
     const methods: JavaMethod[] = [];
 
     let inInterface = false;
+    let enteredInterfaceBody = false;
     let braceLevel = 0;
 
     for (let i = 0; i < lines.length; i++) {
@@ -159,7 +184,11 @@ function extractJavaMethodsRegex(content: string): JavaMethod[] {
         braceLevel += (line.match(/{/g) || []).length;
         braceLevel -= (line.match(/}/g) || []).length;
 
-        if (braceLevel === 0 && inInterface) {
+        if (inInterface && braceLevel > 0) {
+            enteredInterfaceBody = true;
+        }
+
+        if (braceLevel === 0 && enteredInterfaceBody) {
             break;
         }
 
@@ -218,11 +247,198 @@ function extractJavaMethodsRegex(content: string): JavaMethod[] {
     return methods;
 }
 
+function extractJavaInterfaceDescriptionRegex(
+    content: string,
+    interfaceName?: string
+): JavaInterfaceDescription | null {
+    const masked = maskJavaCommentsAndStrings(content);
+    const interfacePattern = /\binterface\s+([A-Za-z_$][\w$]*)/g;
+    let match: RegExpExecArray | null;
+
+    while ((match = interfacePattern.exec(masked)) !== null) {
+        const name = match[1];
+        if ((interfaceName && name !== interfaceName) || braceDepthBefore(masked, match.index) !== 0) {
+            continue;
+        }
+
+        const openingBrace = masked.indexOf('{', interfacePattern.lastIndex);
+        if (openingBrace < 0) {
+            return null;
+        }
+        const closingBrace = findMatchingBrace(masked, openingBrace);
+        if (closingBrace < 0) {
+            return null;
+        }
+
+        const headerStart = interfacePattern.lastIndex;
+        const header = masked.substring(headerStart, openingBrace);
+        const parents = extractParentReferencesFromHeader(content, header, headerStart);
+
+        const sourceLineStart = content.lastIndexOf('\n', match.index - 1) + 1;
+        const interfaceSource = content.substring(sourceLineStart, closingBrace + 1);
+        const lineOffset = countNewlines(content.substring(0, sourceLineStart));
+        const methods = extractJavaMethodsRegex(interfaceSource).map(method => ({
+            ...method,
+            line: method.line + lineOffset
+        }));
+
+        return { name, methods, parents };
+    }
+
+    return null;
+}
+
+function extractParentReferencesFromHeader(
+    content: string,
+    header: string,
+    headerStart: number
+): JavaInterfaceParent[] {
+    const extendsMatch = /\bextends\b/.exec(header);
+    if (!extendsMatch) {
+        return [];
+    }
+
+    const parentListStart = headerStart + extendsMatch.index + extendsMatch[0].length;
+    const parentList = header.substring(extendsMatch.index + extendsMatch[0].length);
+    const references: JavaInterfaceParent[] = [];
+    let segmentStart = 0;
+    let genericDepth = 0;
+
+    for (let i = 0; i <= parentList.length; i++) {
+        const char = parentList[i];
+        if (char === '<') {
+            genericDepth++;
+        } else if (char === '>') {
+            genericDepth = Math.max(0, genericDepth - 1);
+        }
+
+        if ((char === ',' && genericDepth === 0) || i === parentList.length) {
+            const segment = parentList.substring(segmentStart, i);
+            const typeMatch = /[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*/.exec(segment);
+            if (typeMatch) {
+                const absoluteOffset = parentListStart + segmentStart + typeMatch.index;
+                const sourceName = typeMatch[0];
+                const position = offsetToPosition(content, absoluteOffset);
+                references.push({
+                    name: sourceName.replace(/\s+/g, ''),
+                    line: position.line,
+                    startColumn: position.column,
+                    endColumn: position.column + sourceName.length
+                });
+            }
+            segmentStart = i + 1;
+        }
+    }
+
+    return references;
+}
+
+function findMatchingBrace(content: string, openingBrace: number): number {
+    let depth = 0;
+    for (let i = openingBrace; i < content.length; i++) {
+        if (content[i] === '{') {
+            depth++;
+        } else if (content[i] === '}') {
+            depth--;
+            if (depth === 0) {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
+
+function braceDepthBefore(content: string, offset: number): number {
+    let depth = 0;
+    for (let i = 0; i < offset; i++) {
+        if (content[i] === '{') {
+            depth++;
+        } else if (content[i] === '}') {
+            depth = Math.max(0, depth - 1);
+        }
+    }
+    return depth;
+}
+
+function offsetToPosition(content: string, offset: number): { line: number; column: number } {
+    const before = content.substring(0, offset);
+    const line = countNewlines(before);
+    const lastNewline = before.lastIndexOf('\n');
+    return {
+        line,
+        column: offset - lastNewline - 1
+    };
+}
+
+function countNewlines(content: string): number {
+    return (content.match(/\n/g) || []).length;
+}
+
+function maskJavaCommentsAndStrings(content: string): string {
+    let result = '';
+    let state: 'code' | 'line-comment' | 'block-comment' | 'string' | 'char' = 'code';
+    let escaped = false;
+
+    for (let i = 0; i < content.length; i++) {
+        const char = content[i];
+        const next = content[i + 1];
+
+        if (state === 'code') {
+            if (char === '/' && next === '/') {
+                state = 'line-comment';
+                result += '  ';
+                i++;
+            } else if (char === '/' && next === '*') {
+                state = 'block-comment';
+                result += '  ';
+                i++;
+            } else if (char === '"') {
+                state = 'string';
+                escaped = false;
+                result += ' ';
+            } else if (char === "'") {
+                state = 'char';
+                escaped = false;
+                result += ' ';
+            } else {
+                result += char;
+            }
+            continue;
+        }
+
+        if (char === '\n' || char === '\r') {
+            result += char;
+            if (state === 'line-comment') {
+                state = 'code';
+            }
+            continue;
+        }
+
+        result += ' ';
+        if (state === 'block-comment' && char === '*' && next === '/') {
+            result += ' ';
+            i++;
+            state = 'code';
+        } else if (state === 'string' || state === 'char') {
+            if (escaped) {
+                escaped = false;
+            } else if (char === '\\') {
+                escaped = true;
+            } else if ((state === 'string' && char === '"') || (state === 'char' && char === "'")) {
+                state = 'code';
+            }
+        }
+    }
+
+    return result;
+}
+
 function extractMethodParametersRegex(content: string, methodName: string): MethodParameter[] {
     const lines = content.split('\n');
     const parameters: MethodParameter[] = [];
 
     let inInterface = false;
+    let enteredInterfaceBody = false;
     let braceLevel = 0;
     let foundMethod = false;
     let methodDeclaration = '';
@@ -240,7 +456,11 @@ function extractMethodParametersRegex(content: string, methodName: string): Meth
         braceLevel += (line.match(/{/g) || []).length;
         braceLevel -= (line.match(/}/g) || []).length;
 
-        if (braceLevel === 0 && inInterface && i > 0) {
+        if (inInterface && braceLevel > 0) {
+            enteredInterfaceBody = true;
+        }
+
+        if (braceLevel === 0 && enteredInterfaceBody) {
             break;
         }
 
@@ -532,4 +752,3 @@ function stripLeadingAnnotations(line: string): string {
     }
     return temp;
 }
-

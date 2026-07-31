@@ -47,6 +47,15 @@ const vscode = {
         }
     },
 
+    Location: class Location {
+        constructor(uri, rangeOrPosition) {
+            this.uri = uri;
+            this.range = rangeOrPosition && rangeOrPosition.start
+                ? rangeOrPosition
+                : new vscode.Range(rangeOrPosition, rangeOrPosition);
+        }
+    },
+
     RelativePattern: class RelativePattern {
         constructor(base, pattern) {
             // base may be a WorkspaceFolder, a Uri, or a string path

@@ -1,13 +1,14 @@
 /**
- * Characterizes CURRENT MyBatis-Plus navigation behavior (no parser changes here).
- * Each KNOWN-GAP pins today's behavior; flip to positive when MP support lands.
+ * Covers MyBatis-Plus and mapper-inheritance navigation.
  *
- * Also covers multi-level mapper inheritance: AMapper<T> extends BaseMapper<T>
- * declares selectByPK; BMapper/CMapper extend AMapper and back selectByPK with XML.
+ * AMapper<T> extends BaseMapper<T> and declares selectByPK; BMapper/CMapper
+ * extend AMapper and back selectByPK with XML.
  */
 import * as assert from 'assert';
 import * as vscode from 'vscode';
 import { isMyBatisMapper } from '../../navigator';
+import { waitForJavaServer } from '../../utils/javaExtensionAPI';
+import { isJavaSourceUri, normalizeDefinitionLocations } from '../../utils/javaMethodHierarchy';
 import { setupJavaProject, initFixture } from '../helpers/javaProjectFixture';
 
 /** Open a file, place the cursor on the first occurrence of `needle`, run definitions. */
@@ -33,7 +34,48 @@ async function definitionsOnNeedle(
     }
 }
 
-suite('MyBatis-Plus characterization (current behavior)', () => {
+/** Wait until the Java model can resolve a type token to source. */
+async function waitForJavaDefinition(
+    filePath: string,
+    needle: string,
+    timeoutMs: number
+): Promise<void> {
+    const doc = await vscode.workspace.openTextDocument(filePath);
+    await vscode.window.showTextDocument(doc);
+    const index = doc.getText().lastIndexOf(needle);
+    assert.ok(index > -1, `Java type token not found: ${needle}`);
+    const position = doc.positionAt(index);
+    const deadline = Date.now() + timeoutMs;
+
+    while (Date.now() < deadline) {
+        let attemptTimer: NodeJS.Timeout | undefined;
+        try {
+            const definitions = await Promise.race([
+                Promise.resolve(vscode.commands.executeCommand<
+                    vscode.Definition | vscode.LocationLink[]
+                >('vscode.executeDefinitionProvider', doc.uri, position)),
+                new Promise<undefined>(resolve => {
+                    attemptTimer = setTimeout(() => resolve(undefined), 10000);
+                })
+            ]);
+            if (definitions) {
+                const locations = normalizeDefinitionLocations(definitions);
+                if (locations.some(location => isJavaSourceUri(location.uri))) {
+                    return;
+                }
+            }
+        } finally {
+            if (attemptTimer) {
+                clearTimeout(attemptTimer);
+            }
+        }
+        await new Promise(resolve => setTimeout(resolve, 500));
+    }
+
+    throw new Error(`Timed out waiting for Java definition of ${needle}`);
+}
+
+suite('MyBatis-Plus and inherited mapper navigation', () => {
     const fixture = setupJavaProject();
     const { fileMapper, paths, dispose } = fixture;
     let originalUseDefinitionProvider: boolean | undefined;
@@ -83,18 +125,31 @@ suite('MyBatis-Plus characterization (current behavior)', () => {
         assert.strictEqual(detected, false, 'TODO(mp-support): bare MP mapper should be detected');
     });
 
-    test('XML selectById (inherited BaseMapper) -> Java: graceful, no throw / no false target', async function () {
-        this.timeout(15000);
-        // KNOWN-GAP: selectById is inherited from BaseMapper, not in the interface body,
-        // so XML->Java cannot locate it. It must degrade gracefully.
+    test('XML selectById -> inherited BaseMapper method through Java LS', async function () {
+        this.timeout(90000);
+        if (!vscode.extensions.getExtension('redhat.java')) {
+            this.skip();
+        }
+        if (!await waitForJavaServer(30000)) {
+            this.skip();
+        }
+
+        // serverReady() can complete while Maven import/build jobs still run.
+        // Wait for a real Java/JDT definition before exercising the bounded
+        // XML navigation request.
+        await waitForJavaDefinition(paths.mpUserMapperJava, 'BaseMapper', 60000);
+
         const { locs, threw } = await definitionsOnNeedle(paths.mpUserMapperXml, 'selectById');
         assert.strictEqual(threw, false, 'navigation must not throw for inherited MP methods');
-        const wrongTarget = locs.find(l =>
-            l.uri.fsPath.replace(/\\/g, '/').endsWith('/MpUserMapper.java')
+        const baseMapperLocation = locs.find(l =>
+            l.uri.scheme === 'jdt' && l.uri.toString().includes('BaseMapper')
         );
+        assert.ok(baseMapperLocation, 'selectById should resolve to dependency BaseMapper source');
+
+        const baseMapperDocument = await vscode.workspace.openTextDocument(baseMapperLocation.uri);
         assert.ok(
-            !wrongTarget,
-            'TODO(mp-support): should resolve inherited selectById, not be absent/misrouted'
+            baseMapperDocument.lineAt(baseMapperLocation.range.start.line).text.includes('selectById'),
+            `resolved BaseMapper line should declare selectById; got ${baseMapperLocation.uri.toString()}`
         );
     });
 
@@ -118,19 +173,30 @@ suite('MyBatis-Plus characterization (current behavior)', () => {
         );
     });
 
-    test('BMapper.xml selectByPK (inherited from AMapper) -> Java: graceful, no throw', async function () {
+    test('BMapper.xml selectByPK -> inherited AMapper method', async function () {
         this.timeout(15000);
-        // KNOWN-GAP: selectByPK is declared in AMapper, inherited by BMapper. Method
-        // extraction does not follow `extends AMapper`, so BMapper.xml's selectByPK
-        // cannot navigate back to AMapper.selectByPK today.
         const { locs, threw } = await definitionsOnNeedle(paths.bMapperXml, 'selectByPK');
         assert.strictEqual(threw, false, 'navigation must not throw across mapper inheritance');
         const resolvedToAMapper = locs.some(l =>
             l.uri.fsPath.replace(/\\/g, '/').endsWith('/AMapper.java')
         );
         assert.ok(
-            !resolvedToAMapper,
-            'TODO(mapper-inheritance): BMapper.xml selectByPK should resolve to AMapper.selectByPK'
+            resolvedToAMapper,
+            'BMapper.xml selectByPK should resolve to AMapper.selectByPK'
+        );
+    });
+
+    test('CMapper.xml selectByPK -> child redeclaration before AMapper', async function () {
+        this.timeout(15000);
+        const { locs, threw } = await definitionsOnNeedle(paths.cMapperXml, 'selectByPK');
+        assert.strictEqual(threw, false, 'navigation must not throw for a redeclared method');
+        assert.ok(
+            locs.some(l => l.uri.fsPath.replace(/\\/g, '/').endsWith('/CMapper.java')),
+            'CMapper.xml selectByPK should resolve to the nearest CMapper declaration'
+        );
+        assert.ok(
+            !locs.some(l => l.uri.fsPath.replace(/\\/g, '/').endsWith('/AMapper.java')),
+            'the inherited AMapper declaration must not win over CMapper'
         );
     });
 });
