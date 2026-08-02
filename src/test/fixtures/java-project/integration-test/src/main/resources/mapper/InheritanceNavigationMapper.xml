@@ -33,7 +33,8 @@
             field_a,
             task_name,
             status
-        FROM navigation_task
+        FROM
+            navigation_task
         <where>
             <if test="taskName != null">
                 AND task_name = #{taskName}
@@ -62,11 +63,14 @@
     <select id="countByCondition"
             parameterType="com.young1lin.mybatis.boost.integration.test.inheritance.query.NavigationTaskQuery"
             resultType="int">
-        SELECT COUNT(*)
-        FROM navigation_task
-        WHERE created_by = #{createdBy}
-          AND updated_by = #{updatedBy}
-          AND field_a = #{fieldA}
+        SELECT
+            COUNT(*)
+        FROM
+            navigation_task
+        WHERE
+            created_by = #{createdBy}
+            AND updated_by = #{updatedBy}
+            AND field_a = #{fieldA}
     </select>
 
 </mapper>
