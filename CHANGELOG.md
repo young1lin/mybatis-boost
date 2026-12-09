@@ -6,6 +6,17 @@ All notable changes to the "mybatis-boost" extension will be documented in this 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.3.20] - 2026-12-09
+
+### Added
+
+- **Navigate to inherited mapper methods**: an XML statement now jumps to the mapper method that actually declares it, even when the method comes from a parent class or interface (including the MyBatis-Plus base mappers). Resolution runs through the Java parser, the tree-sitter parser and the XML-to-Java definition provider, and follows the method hierarchy across superclasses and implemented interfaces
+- **Activation diagnostics**: staged activation timings are now logged, so a slow start in a large multi-service workspace can be traced step by step
+
+### Changed
+
+- The Java integration project moved under `fixtures/`, and new MyBatis-Plus integration tests cover inherited mapper navigation
+
 ## [0.3.18] - 2026-07-06
 
 ### Fixed

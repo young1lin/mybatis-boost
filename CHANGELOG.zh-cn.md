@@ -6,6 +6,17 @@
 
 查看 [Keep a Changelog](http://keepachangelog.com/) 了解如何组织此文件的建议。
 
+## [0.3.20] - 2026-12-09
+
+### 新增
+
+- **跳转到继承的 mapper 方法**：点击 XML 语句现在会跳到真正声明它的 mapper 方法，即使该方法来自父类或接口（含 MyBatis-Plus 基础 mapper）。解析覆盖 Java parser、tree-sitter parser 与 XML→Java 定义提供器，并跨父类与已实现接口解析方法层级
+- **激活诊断**：现在会记录分阶段的激活耗时，便于逐步定位大型多服务工作区的启动慢问题
+
+### 变更
+
+- Java 集成测试工程移动到 `fixtures/`，并新增覆盖继承 mapper 导航的 MyBatis-Plus 集成测试
+
 ## [0.3.18] - 2026-07-06
 
 ### 修复
