@@ -6,6 +6,14 @@
 
 查看 [Keep a Changelog](http://keepachangelog.com/) 了解如何组织此文件的建议。
 
+## [0.3.21] - 2026-12-14
+
+### 修复
+
+- **超过 100 行的 Mapper 接口静默映射失败** ([#55](https://github.com/young1lin/mybatis-boost/issues/55))：当 Mapper 接口超过初始解析行数且 tree-sitter 未抛异常而是直接返回 `null` / `false` 时，`extractJavaNamespace` 与 `isMyBatisMapper` 会跳过正则兜底。现改为在 AST 返回空结果时回退至仅匹配顶层接口的正则解析，同时 `FileMapper` 改为读取并传递 `mybatis-boost.javaParseLines` 配置而非硬编码 100 行
+- **XML 语句超过 20 行后参数 Ctrl+点击跳转失效** ([#54](https://github.com/young1lin/mybatis-boost/issues/54))：`extractStatementIdFromPosition` 此前最多只向上回溯 20 行查找语句标签，导致较长 SQL 语句中 20 行之后的 `#{...}` / `${...}` 无法跳转。现改为从文件开头跟踪语句开闭标签，既解除 20 行限制，又避免已闭合或自闭合语句的 ID 泄漏
+- **继承 Mapper 导航边界问题** ([#53](https://github.com/young1lin/mybatis-boost/issues/53))：为 `JavaMethodHierarchyResolver` 中的 `resolveFullyQualifiedType` 接入 Java LS 超时预算，并为 `resolveTypeViaLS` 的工作区符号查询补充超时保护；`extractJavaInterfaceDescriptionFromContent` 在 AST 返回 `null` 时同样回退正则解析，并在非 `public` 顶层接口名与文件名不一致时于根文件回退匹配
+
 ## [0.3.20] - 2026-12-09
 
 ### 新增

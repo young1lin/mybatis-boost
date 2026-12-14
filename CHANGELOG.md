@@ -6,6 +6,14 @@ All notable changes to the "mybatis-boost" extension will be documented in this 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [0.3.21] - 2026-12-14
+
+### Fixed
+
+- **Mapper interfaces longer than 100 lines silently unmapped** ([#55](https://github.com/young1lin/mybatis-boost/issues/55)): When a mapper interface exceeded the initial parse window and tree-sitter returned `null` / `false` without throwing, `extractJavaNamespace` and `isMyBatisMapper` skipped the regex fallback. Both now fall through to a top-level-only regex fallback, and `FileMapper` now passes the configured `mybatis-boost.javaParseLines` setting instead of hardcoding 100
+- **XML parameter Ctrl+Click failing after 20 lines** ([#54](https://github.com/young1lin/mybatis-boost/issues/54)): `extractStatementIdFromPosition` previously scanned backward at most 20 lines from the cursor, breaking parameter navigation (`#{...}` / `${...}`) inside longer SQL statements. It now tracks statement open/close tags from the start of the file without leaking across closed or self-closing statements
+- **Inherited-mapper navigation edge cases** ([#53](https://github.com/young1lin/mybatis-boost/issues/53)): Wrapped `resolveFullyQualifiedType` in `JavaMethodHierarchyResolver`'s Java LS timeout budget and added a timeout guard to `resolveTypeViaLS` workspace symbol queries; made `extractJavaInterfaceDescriptionFromContent` fall back to regex when AST returns `null`, and added a root-file fallback when a non-public interface name differs from its file stem
+
 ## [0.3.20] - 2026-12-09
 
 ### Added
