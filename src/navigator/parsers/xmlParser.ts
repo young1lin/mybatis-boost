@@ -125,42 +125,131 @@ export async function findXmlStatementPosition(
 }
 
 /**
- * Extract statement ID from cursor position
- * Searches backward from cursor to find the nearest statement tag
+ * Extract statement ID enclosing the given cursor line.
+ * Tracks statement open/close tags from the start of the file so long SQL
+ * statements (>20 lines) resolve accurately without leaking across closed statements.
  */
 export async function extractStatementIdFromPosition(
     filePath: string,
     lineNumber: number
 ): Promise<string | null> {
+    if (lineNumber < 0) {
+        return null;
+    }
+
     const content = await readFile(filePath);
-    // Remove XML comments before parsing
+    // Remove XML comments before parsing (preserves line numbers)
     const contentWithoutComments = removeXmlComments(content);
     const lines = contentWithoutComments.split('\n');
 
-    // Search backward from cursor position to find statement tag start
-    for (let i = lineNumber; i >= 0 && i >= lineNumber - 20; i--) {
-        const line = lines[i];
-        const tagStartMatch = line.match(/<(select|insert|update|delete)(?:\s|>|$)/);
+    if (lineNumber >= lines.length) {
+        return null;
+    }
 
-        if (tagStartMatch) {
-            // Found a statement tag, now accumulate content until we find the closing '>'
-            let tagContent = line;
-            for (let j = i + 1; j < lines.length && j < i + 10; j++) {
-                tagContent += ' ' + lines[j].trim();
-                if (lines[j].includes('>')) {
+    const openTagRegex = /<(select|insert|update|delete)(?:\s|>|$)/;
+
+    let currentStatementId: string | null = null;
+    let currentStatementType: string | null = null;
+    let pendingTagType: string | null = null;
+    let pendingTagContent = '';
+
+    for (let i = 0; i <= lineNumber; i++) {
+        let remaining = lines[i];
+
+        while (remaining.length > 0) {
+            if (pendingTagType) {
+                const closeBracketIdx = remaining.indexOf('>');
+                if (closeBracketIdx === -1) {
+                    pendingTagContent += ' ' + remaining.trim();
                     break;
                 }
+
+                pendingTagContent += ' ' + remaining.substring(0, closeBracketIdx + 1).trim();
+                const idMatch = pendingTagContent.match(/\bid\s*=\s*["']([^"']+)["']/);
+                const isSelfClosing = /\/\s*>$/.test(pendingTagContent.trim());
+                const stmtId = idMatch ? idMatch[1] : null;
+                const stmtType = pendingTagType;
+
+                pendingTagType = null;
+                pendingTagContent = '';
+                remaining = remaining.substring(closeBracketIdx + 1);
+
+                if (isSelfClosing) {
+                    if (i === lineNumber) {
+                        return stmtId;
+                    }
+                    continue;
+                }
+
+                currentStatementId = stmtId;
+                currentStatementType = stmtType;
+                continue;
             }
 
-            // Extract id from accumulated tag content
-            const idMatch = tagContent.match(/id\s*=\s*["']([^"']+)["']/);
-            if (idMatch) {
-                return idMatch[1];
+            if (currentStatementType) {
+                const closeTagRegex = new RegExp(`</${currentStatementType}\\s*>`);
+                const closeMatch = closeTagRegex.exec(remaining);
+                if (!closeMatch) {
+                    break;
+                }
+                if (i === lineNumber) {
+                    return currentStatementId;
+                }
+                currentStatementId = null;
+                currentStatementType = null;
+                remaining = remaining.substring(closeMatch.index + closeMatch[0].length);
+                continue;
             }
+
+            const openMatch = openTagRegex.exec(remaining);
+            if (!openMatch) {
+                break;
+            }
+
+            pendingTagType = openMatch[1];
+            const afterOpen = remaining.substring(openMatch.index);
+            const closeBracketIdx = afterOpen.indexOf('>');
+            if (closeBracketIdx === -1) {
+                pendingTagContent = afterOpen;
+                break;
+            }
+
+            pendingTagContent = afterOpen.substring(0, closeBracketIdx + 1);
+            const idMatch = pendingTagContent.match(/\bid\s*=\s*["']([^"']+)["']/);
+            const isSelfClosing = /\/\s*>$/.test(pendingTagContent.trim());
+            const stmtId = idMatch ? idMatch[1] : null;
+            const stmtType = pendingTagType;
+
+            pendingTagType = null;
+            pendingTagContent = '';
+            remaining = afterOpen.substring(closeBracketIdx + 1);
+
+            if (isSelfClosing) {
+                if (i === lineNumber) {
+                    return stmtId;
+                }
+                continue;
+            }
+
+            currentStatementId = stmtId;
+            currentStatementType = stmtType;
         }
     }
 
-    return null;
+    // Cursor is inside a multi-line opening statement tag itself: look ahead for its id
+    if (pendingTagType) {
+        let fullTag = pendingTagContent;
+        for (let j = lineNumber + 1; j < lines.length && j < lineNumber + 20; j++) {
+            fullTag += ' ' + lines[j].trim();
+            if (lines[j].includes('>')) {
+                break;
+            }
+        }
+        const idMatch = fullTag.match(/\bid\s*=\s*["']([^"']+)["']/);
+        return idMatch ? idMatch[1] : null;
+    }
+
+    return currentStatementId;
 }
 
 /**

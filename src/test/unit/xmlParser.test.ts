@@ -389,8 +389,8 @@ describe('xmlParser Unit Tests', () => {
             assert.strictEqual(result, null);
         });
 
-        it('statement tag >20 lines above cursor returns null', async () => {
-            // Build content with a statement at line 2, then 21+ blank lines, then cursor
+        it('statement tag >20 lines above cursor is still found (issue #54)', async () => {
+            // Build content with a statement at line 2, then 22 blank lines, then cursor
             const lines = [
                 '<?xml version="1.0" encoding="UTF-8"?>',
                 '<mapper namespace="com.example.mapper.UserMapper">',
@@ -406,9 +406,104 @@ describe('xmlParser Unit Tests', () => {
             const mockContent = lines.join('\n');
             readFileStub.resolves(mockContent);
 
-            // Cursor at line 25 (the SELECT line), statement tag is at line 2 → 23 lines away > 20
+            // Cursor at line 25 (the SELECT line), statement tag is 23 lines above
             const result = await extractStatementIdFromPosition('/fake/path/UserMapper.xml', 25);
-            assert.strictEqual(result, null);
+            assert.strictEqual(result, 'selectById');
+        });
+
+        it('finds statement ID for all parameters in a dynamic update >20 lines long (issue #54)', async () => {
+            const mockContent = `<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.SysUserMapper">
+    <update id="update">
+        update sys_user t
+        <set>
+            <if test="username != null">
+                username = #{username},
+            </if>
+            <if test="nickname != null">
+                nickname = #{nickname},
+            </if>
+            <if test="phone != null">
+                phone = #{phone},
+            </if>
+            <if test="email != null">
+                email = #{email},
+            </if>
+            <if test="sex != null">
+                sex = #{sex},
+            </if>
+            <if test="status != null">
+                status = #{status},
+            </if>
+            <if test="loginCount != null">
+                loginCount = #{loginCount},
+            </if>
+            updateTime = #{updateTime}
+        </set>
+        where t.id = #{id}
+    </update>
+</mapper>`;
+            readFileStub.resolves(mockContent);
+            const lines = mockContent.split('\n');
+
+            for (const param of ['username', 'status', 'loginCount', 'updateTime', 'id']) {
+                const lineIdx = lines.findIndex(l => l.includes(`#{${param}}`));
+                const result = await extractStatementIdFromPosition('/fake/path/SysUserMapper.xml', lineIdx);
+                assert.strictEqual(result, 'update', `should resolve statement ID for #{${param}}`);
+            }
+        });
+
+        it('returns null outside a closed statement (does not leak previous statement ID)', async () => {
+            const mockContent = `<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.UserMapper">
+    <select id="selectById" resultType="User">
+        SELECT * FROM users WHERE id = #{id}
+    </select>
+
+    <sql id="commonWhere">
+        WHERE tenant_id = #{tenantId}
+    </sql>
+
+    <select id="selfClosed" />
+    <!-- outside any statement -->
+    <resultMap id="userMap" type="User">
+        <result property="id" column="id" />
+    </resultMap>
+</mapper>`;
+            readFileStub.resolves(mockContent);
+            const lines = mockContent.split('\n');
+
+            const sqlLine = lines.findIndex(l => l.includes('#{tenantId}'));
+            assert.strictEqual(await extractStatementIdFromPosition('/fake/path/UserMapper.xml', sqlLine), null);
+
+            const resultMapLine = lines.findIndex(l => l.includes('property="id"'));
+            assert.strictEqual(await extractStatementIdFromPosition('/fake/path/UserMapper.xml', resultMapLine), null);
+        });
+
+        it('handles single-line statements, multi-line opening tags, and <selectKey> inside <insert>', async () => {
+            const mockContent = `<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.UserMapper">
+    <select id="quickSelect">SELECT * FROM users WHERE id = #{id}</select>
+    <insert
+        id="insertWithKey"
+        parameterType="User">
+        <selectKey keyProperty="id" resultType="long" order="BEFORE">
+            SELECT seq.nextval FROM dual
+        </selectKey>
+        INSERT INTO users (id, name) VALUES (#{id}, #{name})
+    </insert>
+</mapper>`;
+            readFileStub.resolves(mockContent);
+            const lines = mockContent.split('\n');
+
+            const singleLine = lines.findIndex(l => l.includes('quickSelect'));
+            assert.strictEqual(await extractStatementIdFromPosition('/fake/path/UserMapper.xml', singleLine), 'quickSelect');
+
+            const insertOpenLine = lines.findIndex(l => l.includes('<insert'));
+            assert.strictEqual(await extractStatementIdFromPosition('/fake/path/UserMapper.xml', insertOpenLine), 'insertWithKey');
+
+            const insertBodyLine = lines.findIndex(l => l.includes('INSERT INTO'));
+            assert.strictEqual(await extractStatementIdFromPosition('/fake/path/UserMapper.xml', insertBodyLine), 'insertWithKey');
         });
 
         it('statement exactly at 20-line boundary is found', async () => {
