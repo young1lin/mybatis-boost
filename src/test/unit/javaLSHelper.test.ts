@@ -215,6 +215,16 @@ describe('javaLSHelper Unit Tests', () => {
             const result = await resolveTypeViaLS('User');
             assert.strictEqual(result, null);
         });
+
+        it('should return null when executeWorkspaceSymbolProvider times out (issue #53)', async () => {
+            stubLSReady();
+            executeCommandStub.returns(new Promise(() => { /* never resolves */ }));
+
+            const startedAt = Date.now();
+            const result = await resolveTypeViaLS('ExternalMapper', 20);
+            assert.strictEqual(result, null);
+            assert.ok(Date.now() - startedAt < 1000, 'resolveTypeViaLS should time out cleanly');
+        });
     });
 
     // ==================== getClassFieldsViaLS ====================

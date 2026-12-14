@@ -950,5 +950,43 @@ public interface TargetMapper extends CorrectParent {
             assert.deepStrictEqual(result.parents.map(parent => parent.name), ['CorrectParent']);
             assert.deepStrictEqual(result.methods.map(method => method.name), ['correct']);
         });
+
+        it('skips @interface annotation declarations when interfaceName is omitted', async () => {
+            const content = `
+public @interface CustomMarker {
+    String value();
+}
+interface RealMapper extends BaseMapper {
+    void findOne();
+}
+`;
+
+            const result = await extractJavaInterfaceDescriptionFromContent(content);
+
+            assert.ok(result);
+            assert.strictEqual(result.name, 'RealMapper');
+            assert.deepStrictEqual(result.parents.map(parent => parent.name), ['BaseMapper']);
+            assert.deepStrictEqual(result.methods.map(method => method.name), ['findOne']);
+        });
+    });
+
+    describe('extractJavaInterfaceDescription null AST fallback (issue #53)', () => {
+        it('falls back to regex when AST returns null without throwing', async () => {
+            sinon.stub(javaTreeSitterParser, 'extractInterfaceDescriptionFromAST').resolves(null);
+            const content = `
+package com.example.mapper;
+
+public interface FallbackMapper extends BaseMapper {
+    Object selectById(Long id);
+}
+`;
+
+            const result = await extractJavaInterfaceDescriptionFromContent(content, 'FallbackMapper');
+
+            assert.ok(result);
+            assert.strictEqual(result.name, 'FallbackMapper');
+            assert.deepStrictEqual(result.parents.map(parent => parent.name), ['BaseMapper']);
+            assert.deepStrictEqual(result.methods.map(method => method.name), ['selectById']);
+        });
     });
 });

@@ -115,10 +115,18 @@ export class JavaMethodHierarchyResolver {
                 continue;
             }
 
-            const description = await extractJavaInterfaceDescriptionFromContent(
-                document.getText(),
+            const text = document.getText();
+            let description = await extractJavaInterfaceDescriptionFromContent(
+                text,
                 current.interfaceName
             );
+            if (!description && current.depth === 0) {
+                // Non-public top-level interfaces may legally differ from the file stem
+                description = await extractJavaInterfaceDescriptionFromContent(text);
+                if (description) {
+                    visited.add(`${current.uri.toString()}#${description.name}`);
+                }
+            }
             if (!description) {
                 continue;
             }
@@ -166,11 +174,20 @@ export class JavaMethodHierarchyResolver {
         token?: vscode.CancellationToken
     ): Promise<QueueEntry | null> {
         if (document.uri.scheme === 'file') {
+            if (javaLsState.deadline === null) {
+                javaLsState.deadline = Date.now() + this.javaLsBudgetMs;
+            }
             try {
-                const fullyQualifiedName = await this.dependencies.resolveFullyQualifiedType(
-                    document.uri.fsPath,
-                    parent.name
+                const fullyQualifiedName = await this.withJavaLsBudget(
+                    this.dependencies.resolveFullyQualifiedType(
+                        document.uri.fsPath,
+                        parent.name
+                    ),
+                    javaLsState.deadline
                 );
+                if (token?.isCancellationRequested) {
+                    return null;
+                }
                 if (fullyQualifiedName) {
                     const workspaceFile = await this.dependencies.findJavaClassFile(fullyQualifiedName);
                     if (workspaceFile) {

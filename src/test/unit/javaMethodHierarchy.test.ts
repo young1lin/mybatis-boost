@@ -268,6 +268,82 @@ public interface RootMapper extends ExternalMapper {}
         assert.strictEqual(location, null);
         assert.strictEqual(openCalls, 0);
     });
+
+    it('bounds resolveFullyQualifiedType within the Java LS budget (issue #53)', async () => {
+        const graph = createGraph(`
+import com.example.external.*;
+public interface RootMapper extends ExternalMapper {}
+`);
+        const dependencies = createDependencies(graph, {
+            resolveFullyQualifiedType: () => new Promise(() => { /* simulate hanging Tier-4 LS */ }),
+            isJavaLSReady: async () => true,
+            executeDefinitionProvider: async () => undefined
+        });
+
+        const startedAt = Date.now();
+        const location = await new JavaMethodHierarchyResolver(
+            dependencies,
+            { javaLsBudgetMs: 15 }
+        ).findMethod(graph.root, 'RootMapper', 'selectById');
+
+        assert.strictEqual(location, null);
+        assert.ok(Date.now() - startedAt < 1000, 'resolveFullyQualifiedType should be bounded by javaLsBudgetMs');
+    });
+
+    it('resolves direct and inherited methods when root interface name differs from file stem (issue #53)', async () => {
+        const root = javaUri('DifferentFileName');
+        const graph: TestGraph = {
+            root,
+            documents: new Map([[root.toString(), `
+package com.example;
+interface ActualMapper extends ParentMapper {
+    Object ownMethod(Long id);
+}
+`]]),
+            classFiles: new Map()
+        };
+        const parent = addWorkspaceInterface(graph, 'ParentMapper', `
+public interface ParentMapper {
+    Object inheritedMethod(Long id);
+}
+`);
+
+        const resolver = new JavaMethodHierarchyResolver(createDependencies(graph));
+
+        const ownLoc = await resolver.findMethod(root, 'DifferentFileName', 'ownMethod');
+        assert.ok(ownLoc);
+        assert.strictEqual(ownLoc.uri.toString(), root.toString());
+        assert.strictEqual(selectedText(ownLoc, graph), 'ownMethod');
+
+        const inheritedLoc = await resolver.findMethod(root, 'DifferentFileName', 'inheritedMethod');
+        assert.ok(inheritedLoc);
+        assert.strictEqual(inheritedLoc.uri.toString(), parent.toString());
+        assert.strictEqual(selectedText(inheritedLoc, graph), 'inheritedMethod');
+    });
+
+    it('prefers the interface matching the file stem when multiple top-level interfaces exist', async () => {
+        const root = javaUri('PrimaryMapper');
+        const graph: TestGraph = {
+            root,
+            documents: new Map([[root.toString(), `
+interface HelperInterface {
+    Object shared();
+}
+public interface PrimaryMapper {
+    Object targetMethod();
+}
+`]]),
+            classFiles: new Map()
+        };
+
+        const resolver = new JavaMethodHierarchyResolver(createDependencies(graph));
+        const targetLoc = await resolver.findMethod(root, 'PrimaryMapper', 'targetMethod');
+        assert.ok(targetLoc);
+        assert.strictEqual(selectedText(targetLoc, graph), 'targetMethod');
+
+        const helperLoc = await resolver.findMethod(root, 'PrimaryMapper', 'shared');
+        assert.strictEqual(helperLoc, null);
+    });
 });
 
 describe('Java method definition normalization', () => {

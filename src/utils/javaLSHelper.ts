@@ -34,15 +34,39 @@ export async function isJavaLSReady(): Promise<boolean> {
  *
  * @returns Fully-qualified class name or null if not found / LS unavailable
  */
-export async function resolveTypeViaLS(simpleTypeName: string): Promise<string | null> {
+const DEFAULT_LS_QUERY_TIMEOUT_MS = 5000;
+
+async function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number): Promise<T | null> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        return await Promise.race([
+            Promise.resolve(promise),
+            new Promise<null>(resolve => {
+                timer = setTimeout(() => resolve(null), timeoutMs);
+            })
+        ]);
+    } finally {
+        if (timer) {
+            clearTimeout(timer);
+        }
+    }
+}
+
+export async function resolveTypeViaLS(
+    simpleTypeName: string,
+    timeoutMs: number = DEFAULT_LS_QUERY_TIMEOUT_MS
+): Promise<string | null> {
     try {
         if (!await isJavaLSReady()) {
             return null;
         }
 
-        const symbols = await vscode.commands.executeCommand<vscode.SymbolInformation[]>(
-            'vscode.executeWorkspaceSymbolProvider',
-            simpleTypeName
+        const symbols = await withTimeout(
+            vscode.commands.executeCommand<vscode.SymbolInformation[]>(
+                'vscode.executeWorkspaceSymbolProvider',
+                simpleTypeName
+            ),
+            timeoutMs
         );
 
         if (!symbols || symbols.length === 0) {

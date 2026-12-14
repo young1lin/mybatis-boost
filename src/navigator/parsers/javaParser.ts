@@ -88,10 +88,14 @@ export async function extractJavaInterfaceDescriptionFromContent(
     interfaceName?: string
 ): Promise<JavaInterfaceDescription | null> {
     try {
-        return await extractInterfaceDescriptionFromAST(content, interfaceName);
+        const description = await extractInterfaceDescriptionFromAST(content, interfaceName);
+        if (description) {
+            return description;
+        }
     } catch {
-        return extractJavaInterfaceDescriptionRegex(content, interfaceName);
+        // Fall through to regex fallback
     }
+    return extractJavaInterfaceDescriptionRegex(content, interfaceName);
 }
 
 /**
@@ -282,6 +286,10 @@ function extractJavaInterfaceDescriptionRegex(
 
     while ((match = interfacePattern.exec(masked)) !== null) {
         const name = match[1];
+        const before = masked.substring(0, match.index).trimEnd();
+        if (before.endsWith('@')) {
+            continue;
+        }
         if ((interfaceName && name !== interfaceName) || braceDepthBefore(masked, match.index) !== 0) {
             continue;
         }
