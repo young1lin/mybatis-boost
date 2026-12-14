@@ -75,12 +75,22 @@ export class FileMapper {
     }
 
     /**
+     * Read configured number of lines to inspect when extracting Java namespaces
+     */
+    private getJavaParseLines(): number {
+        const configured = vscode.workspace
+            .getConfiguration('mybatis-boost')
+            .get<number>('javaParseLines', 100);
+        return typeof configured === 'number' && configured > 0 ? configured : 100;
+    }
+
+    /**
      * Build mapping for a specific Java mapper file
      */
     private async buildMappingForJavaFile(javaPath: string): Promise<void> {
         try {
             // Extract namespace
-            const namespace = await extractJavaNamespace(javaPath);
+            const namespace = await extractJavaNamespace(javaPath, this.getJavaParseLines());
             if (!namespace) {
                 return;
             }
@@ -408,7 +418,7 @@ export class FileMapper {
      */
     private async handleJavaFileCreate(filePath: string): Promise<void> {
         try {
-            if (await isMyBatisMapper(filePath)) {
+            if (await isMyBatisMapper(filePath, this.getJavaParseLines())) {
                 await this.buildMappingForJavaFile(filePath);
                 console.log(`[MyBatis Boost] New mapper detected: ${filePath}`);
             }

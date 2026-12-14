@@ -24,22 +24,32 @@ export async function extractJavaNamespace(
 ): Promise<string | null> {
     const content = await readFirstLines(filePath, parseLines);
     try {
-        return await extractNamespaceFromAST(content);
+        const namespace = await extractNamespaceFromAST(content);
+        if (namespace) {
+            return namespace;
+        }
     } catch {
-        return extractJavaNamespaceRegex(content);
+        // Fall through to regex fallback
     }
+    return extractJavaNamespaceRegex(content);
 }
 
 /**
  * Check if a Java file is a MyBatis mapper interface
  */
-export async function isMyBatisMapper(filePath: string): Promise<boolean> {
-    const content = await readFirstLines(filePath, 100);
+export async function isMyBatisMapper(
+    filePath: string,
+    parseLines: number = 100
+): Promise<boolean> {
+    const content = await readFirstLines(filePath, parseLines);
     try {
-        return await isMyBatisMapperFromAST(content);
+        if (await isMyBatisMapperFromAST(content)) {
+            return true;
+        }
     } catch {
-        return isMyBatisMapperRegex(content);
+        // Fall through to regex fallback
     }
+    return isMyBatisMapperRegex(content);
 }
 
 /**
@@ -137,30 +147,45 @@ export async function extractMethodParameters(
 
 // ==================== Regex fallback implementations ====================
 
+function findTopLevelInterfaceName(masked: string): string | null {
+    const interfacePattern = /\binterface\s+([A-Za-z_$][\w$]*)/g;
+    let match: RegExpExecArray | null;
+
+    while ((match = interfacePattern.exec(masked)) !== null) {
+        // Skip annotation type declarations (@interface Foo)
+        const before = masked.substring(0, match.index).trimEnd();
+        if (before.endsWith('@')) {
+            continue;
+        }
+        if (braceDepthBefore(masked, match.index) === 0) {
+            return match[1];
+        }
+    }
+
+    return null;
+}
+
 function extractJavaNamespaceRegex(content: string): string | null {
-    const packageMatch = content.match(/package\s+([\w.]+)\s*;/);
+    const masked = maskJavaCommentsAndStrings(content);
+    const packageMatch = masked.match(/\bpackage\s+([\w.]+)\s*;/);
     if (!packageMatch) {
         return null;
     }
-    const packageName = packageMatch[1];
-
-    // Match interface declaration at start of line (with optional modifiers)
-    // Avoids matching "interface" inside comments like "mapper interface for testing"
-    const interfaceMatch = content.match(/^\s*(?:public\s+)?interface\s+(\w+)/m);
-    if (!interfaceMatch) {
+    const interfaceName = findTopLevelInterfaceName(masked);
+    if (!interfaceName) {
         return null;
     }
-    const interfaceName = interfaceMatch[1];
 
-    return `${packageName}.${interfaceName}`;
+    return `${packageMatch[1]}.${interfaceName}`;
 }
 
 function isMyBatisMapperRegex(content: string): boolean {
-    if (!content.includes('interface')) {
+    const masked = maskJavaCommentsAndStrings(content);
+    if (!findTopLevelInterfaceName(masked)) {
         return false;
     }
-    const hasAnnotations = /@Mapper|@Select|@Insert|@Update|@Delete/.test(content);
-    const hasImports = /import\s+org\.(apache\.ibatis|mybatis)\./.test(content);
+    const hasAnnotations = /@(?:Mapper|Select|Insert|Update|Delete)\b/.test(masked);
+    const hasImports = /\bimport\s+org\.(?:apache\.ibatis|mybatis)\./.test(masked);
     return hasAnnotations || hasImports;
 }
 

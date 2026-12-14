@@ -116,12 +116,7 @@ const TYPE_DECLARATION_NODE_TYPES = new Set([
  * selected by fully-qualified top-level class name, so nested declarations
  * represent different binary types and must not contribute fields or parents.
  */
-function isRequestedTopLevelType(node: TSNode, className: string): boolean {
-    const nameNode = node.childForFieldName('name');
-    if (!nameNode || nameNode.text !== className) {
-        return false;
-    }
-
+function isTopLevelType(node: TSNode): boolean {
     let ancestor = node.parent;
     while (ancestor) {
         if (TYPE_DECLARATION_NODE_TYPES.has(ancestor.type)) {
@@ -131,6 +126,15 @@ function isRequestedTopLevelType(node: TSNode, className: string): boolean {
     }
 
     return true;
+}
+
+function isRequestedTopLevelType(node: TSNode, className: string): boolean {
+    const nameNode = node.childForFieldName('name');
+    if (!nameNode || nameNode.text !== className) {
+        return false;
+    }
+
+    return isTopLevelType(node);
 }
 
 /**
@@ -542,8 +546,8 @@ export async function extractNamespaceFromAST(content: string): Promise<string |
         return null;
     }
 
-    // Extract interface name
-    const interfaces = root.descendantsOfType('interface_declaration');
+    // Extract top-level interface name
+    const interfaces = root.descendantsOfType('interface_declaration').filter(isTopLevelType);
     if (interfaces.length === 0) {
         return null;
     }
@@ -564,8 +568,8 @@ export async function isMyBatisMapperFromAST(content: string): Promise<boolean> 
     }
     const root = parseContent(content);
 
-    // Must have an interface declaration
-    const interfaces = root.descendantsOfType('interface_declaration');
+    // Must have a top-level interface declaration
+    const interfaces = root.descendantsOfType('interface_declaration').filter(isTopLevelType);
     if (interfaces.length === 0) {
         return false;
     }

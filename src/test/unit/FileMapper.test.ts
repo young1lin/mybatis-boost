@@ -354,5 +354,74 @@ describe('FileMapper Unit Tests', () => {
                 'without a shared parent build file the index must stay scoped to the service'
             );
         });
+
+        it('maps mapper interfaces longer than 100 lines when line 100 truncates inside a construct (issue #55)', async () => {
+            const javaDir = path.join(tmpRoot, 'src', 'main', 'java', 'com', 'demo');
+            const xmlDir = path.join(tmpRoot, 'src', 'main', 'resources', 'mapper');
+            fs.mkdirSync(javaDir, { recursive: true });
+            fs.mkdirSync(xmlDir, { recursive: true });
+
+            const javaLines = [
+                'package com.demo;',
+                'import org.apache.ibatis.annotations.Mapper;',
+                'import org.apache.ibatis.annotations.Param;',
+                '@Mapper',
+                'public interface LongOrderMapper {'
+            ];
+            for (let i = 1; i <= 92; i++) {
+                javaLines.push(`    Object selectItem${i}(Long id);`);
+            }
+            javaLines.push('    Object complexQuery(');
+            javaLines.push('        @Param("a") String a,');
+            javaLines.push('        @Param("b") String b,');
+            javaLines.push('        @Param("c") String c');
+            javaLines.push('    );');
+            javaLines.push('}');
+
+            const longJava = path.join(javaDir, 'LongOrderMapper.java');
+            const longXml = path.join(xmlDir, 'LongOrderMapper.xml');
+            fs.writeFileSync(longJava, javaLines.join('\n'));
+            fs.writeFileSync(longXml, mapperXml('com.demo.LongOrderMapper'));
+
+            const result = await fileMapper.getXmlPath(longJava);
+            assert.ok(result && result.endsWith('LongOrderMapper.xml'),
+                'long mapper interface truncated at line 100 should still resolve to its XML');
+        });
+
+        it('honors mybatis-boost.javaParseLines when interface declaration appears past line 100 (issue #55)', async () => {
+            const javaDir = path.join(tmpRoot, 'src', 'main', 'java', 'com', 'demo');
+            const xmlDir = path.join(tmpRoot, 'src', 'main', 'resources', 'mapper');
+            fs.mkdirSync(javaDir, { recursive: true });
+            fs.mkdirSync(xmlDir, { recursive: true });
+
+            const javaLines = ['package com.demo;'];
+            for (let i = 1; i <= 115; i++) {
+                javaLines.push(`import com.demo.model.Model${i};`);
+            }
+            javaLines.push('import org.apache.ibatis.annotations.Mapper;');
+            javaLines.push('@Mapper');
+            javaLines.push('public interface HugeImportMapper {');
+            javaLines.push('    Object selectById(Long id);');
+            javaLines.push('}');
+
+            const hugeJava = path.join(javaDir, 'HugeImportMapper.java');
+            const hugeXml = path.join(xmlDir, 'HugeImportMapper.xml');
+            fs.writeFileSync(hugeJava, javaLines.join('\n'));
+            fs.writeFileSync(hugeXml, mapperXml('com.demo.HugeImportMapper'));
+
+            // Default javaParseLines (100) cannot see the interface on line 119
+            const withDefault = await fileMapper.getXmlPath(hugeJava);
+            assert.strictEqual(withDefault, null);
+
+            // Raising mybatis-boost.javaParseLines to 150 makes it resolve
+            sandbox.stub(vscode.workspace, 'getConfiguration').returns({
+                get: (key: string, defaultValue?: unknown) =>
+                    key === 'javaParseLines' ? 150 : defaultValue
+            } as unknown as vscode.WorkspaceConfiguration);
+
+            const withHigherLimit = await fileMapper.getXmlPath(hugeJava);
+            assert.ok(withHigherLimit && withHigherLimit.endsWith('HugeImportMapper.xml'),
+                'configured mybatis-boost.javaParseLines should be passed to extractJavaNamespace');
+        });
     });
 });

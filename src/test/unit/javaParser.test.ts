@@ -66,6 +66,47 @@ public interface UserMapper {
             const result = await extractJavaNamespace('/fake/path/UserMapper.java');
             assert.strictEqual(result, null);
         });
+
+        it('should fall back to regex when AST returns null on truncated >100-line interface (issue #55)', async () => {
+            const lines = [
+                'package com.example.order.mapper;',
+                'import org.apache.ibatis.annotations.Mapper;',
+                '@Mapper',
+                'public interface OrderVideoMatchMapper extends SuperMapper<OrderVideoMatch> {'
+            ];
+            for (let i = 1; i <= 90; i++) {
+                lines.push(`    Object selectItem${i}(Long id);`);
+            }
+            lines.push('    default Object helper(java.util.List<String> list) {');
+            lines.push('        if (list == null) {');
+            lines.push('            return null;');
+            lines.push('        }');
+            lines.push('        return list.stream()');
+            lines.push('            .filter(x -> {'); // truncated at line 100 inside lambda
+            const truncated100 = lines.slice(0, 100).join('\n');
+            readFirstLinesStub.resolves(truncated100);
+
+            const result = await extractJavaNamespace('/fake/path/OrderVideoMatchMapper.java');
+            assert.strictEqual(result, 'com.example.order.mapper.OrderVideoMatchMapper');
+        });
+
+        it('should not match commented, annotation (@interface), or nested interfaces in regex fallback', async () => {
+            const mockContent = `
+package com.example.service;
+
+// public interface CommentedMapper {}
+public @interface CustomAnnotation {
+    String value();
+}
+public class UserService {
+    interface NestedInterface {}
+}
+`;
+            readFirstLinesStub.resolves(mockContent);
+
+            const result = await extractJavaNamespace('/fake/path/UserService.java');
+            assert.strictEqual(result, null);
+        });
     });
 
     describe('isMyBatisMapper', () => {
@@ -145,6 +186,43 @@ public class User {
             readFirstLinesStub.resolves(mockContent);
 
             const result = await isMyBatisMapper('/fake/path/User.java');
+            assert.strictEqual(result, false);
+        });
+
+        it('should detect truncated >100-line mapper via regex fallback when AST misses interface (issue #55)', async () => {
+            const lines = [
+                'package com.example.order.mapper;',
+                'import org.apache.ibatis.annotations.Mapper;',
+                '@Mapper',
+                'public interface LongMapper {'
+            ];
+            for (let i = 1; i <= 93; i++) {
+                lines.push(`    Object selectM${i}(Long id);`);
+            }
+            lines.push('    Object complexQuery(');
+            lines.push('        @Param("a") String a,');
+            lines.push('        @Param("b") String b,'); // line 100 cuts inside parameter list
+            const truncated100 = lines.slice(0, 100).join('\n');
+            readFirstLinesStub.resolves(truncated100);
+
+            const result = await isMyBatisMapper('/fake/path/LongMapper.java');
+            assert.strictEqual(result, true);
+        });
+
+        it('should not falsely treat a class with "interface" in a comment as a mapper', async () => {
+            const mockContent = `
+package com.example.service;
+
+import org.apache.ibatis.session.SqlSession;
+
+// Helper class implementing the mapper interface pattern
+public class SqlHelper {
+    private SqlSession session;
+}
+`;
+            readFirstLinesStub.resolves(mockContent);
+
+            const result = await isMyBatisMapper('/fake/path/SqlHelper.java');
             assert.strictEqual(result, false);
         });
     });
